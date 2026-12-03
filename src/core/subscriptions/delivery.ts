@@ -1,6 +1,6 @@
 import { ValidationError } from "@/core/errors"
 import { compileNodeList, renderNodesForTarget } from "@/core/nodes"
-import type { TargetId } from "@/core/nodes"
+import type { CanonicalNode, TargetId } from "@/core/nodes"
 import { validateDocument } from "./document-validation"
 import type { CheckNodesFn } from "./node-checker"
 import { readSubscriptionSource, subscriptionSourceHosts } from "./source-resolver"
@@ -16,6 +16,8 @@ import { isCompatibleArtifact, wrapArtifact } from "./wrapper"
 
 export const DEFAULT_FRESH_ARTIFACT_MS = 60_000
 const DEFAULT_MAX_STALE_MS = 7 * 24 * 60 * 60 * 1000
+/** Maximum nodes checked inline in a single Worker invocation to stay below CF subrequest limits. */
+export const MAX_INLINE_CHECK_NODES = 12
 
 export interface DeliveryResult {
   subscription: SubscriptionMetadata
@@ -33,6 +35,24 @@ export type DeliveryOutcome =
 export type RefreshOutcome =
   | { kind: "refreshed"; artifact: DeliveryArtifactMetadata }
   | { kind: "not-found" }
+  | { kind: "unavailable"; error: Error }
+
+export type PrepareCheckOutcome =
+  | {
+      kind: "ready"
+      subscriptionId: string
+      subscriptionVersion: number
+      target: TargetId
+      nodes: CanonicalNode[]
+      responseHeaders: Record<string, string>
+    }
+  | { kind: "not-found" }
+  | { kind: "unavailable"; error: Error }
+
+export type CommitCheckOutcome =
+  | { kind: "refreshed"; artifact: DeliveryArtifactMetadata }
+  | { kind: "not-found" }
+  | { kind: "stale" }
   | { kind: "unavailable"; error: Error }
 
 interface SubscriptionDeliveryOptions {
@@ -106,6 +126,109 @@ export class SubscriptionDelivery {
     return { kind: "refreshed", artifact: refreshed.artifact }
   }
 
+  /**
+   * Compiles the subscription source into candidate rendered nodes without opening outbound proxy
+   * sockets, so the caller can probe large node lists in small Cloudflare-safe batches.
+   */
+  async prepareCheck(id: string): Promise<PrepareCheckOutcome> {
+    const subscription = await this.repository.findMetadataById(id)
+    if (!subscription) return { kind: "not-found" }
+    const source = await this.repository.findSource(subscription.id, subscription.version)
+    if (!source) {
+      const error = new Error("The subscription source is gone.")
+      await this.recordFailure(subscription, error)
+      return { kind: "unavailable", error }
+    }
+    try {
+      const resolved = await readSubscriptionSource(source, {
+        allowedHosts: subscriptionSourceHosts(source),
+        resolveHost: this.resolveHost,
+      })
+      if (resolved.kind === "unavailable") {
+        await this.recordFailure(subscription, resolved.error)
+        return resolved
+      }
+      const compiled = compileNodeList({
+        source: resolved.source.contents,
+        target: subscription.defaultTarget,
+        processors: subscription.processors,
+      })
+      validateDocument(compiled, subscription.defaultTarget)
+      return {
+        kind: "ready",
+        subscriptionId: subscription.id,
+        subscriptionVersion: subscription.version,
+        target: subscription.defaultTarget,
+        nodes: compiled.renderedNodes,
+        responseHeaders: resolved.source.responseHeaders,
+      }
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        await this.recordFailure(subscription, error)
+        return { kind: "unavailable", error }
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Persists the filtered valid-node artifact after client-batched connectivity checking completes.
+   */
+  async commitCheck(input: {
+    id: string
+    subscriptionVersion: number
+    target: TargetId
+    validNodes: CanonicalNode[]
+    totalNodeCount: number
+    failedNodeCount: number
+    responseHeaders: Record<string, string>
+    firstError?: string
+  }): Promise<CommitCheckOutcome> {
+    const subscription = await this.repository.findMetadataById(input.id)
+    if (!subscription) return { kind: "not-found" }
+    if (subscription.version !== input.subscriptionVersion) return { kind: "stale" }
+
+    if (input.validNodes.length === 0) {
+      const error = new Error(
+        input.firstError
+          ? `全部 ${input.totalNodeCount} 个节点检测失败：${input.firstError}`
+          : `全部 ${input.totalNodeCount} 个节点检测失败`,
+      )
+      await this.recordFailure(subscription, error)
+      return { kind: "unavailable", error }
+    }
+
+    try {
+      const rendered = renderNodesForTarget(input.validNodes, input.target)
+      const compiled = {
+        nodes: input.validNodes,
+        detectedFormat: "checked",
+        diagnostics: rendered.diagnostics,
+        content: rendered.content,
+        contentType: rendered.contentType,
+        fileExtension: rendered.fileExtension,
+        renderedNodes: rendered.renderedNodes,
+      }
+      validateDocument(compiled, input.target)
+      const artifact = await wrapArtifact({
+        compiled,
+        subscription,
+        target: input.target,
+        responseHeaders: input.responseHeaders,
+        totalNodeCount: input.totalNodeCount,
+        failedNodeCount: input.failedNodeCount,
+      })
+      await this.repository.saveArtifactIfCurrent(artifact, artifact.createdAt)
+      return { kind: "refreshed", artifact }
+    } catch (error) {
+      if (error instanceof ValidationError) {
+        await this.recordFailure(subscription, error)
+        return { kind: "unavailable", error }
+      }
+      throw error
+    }
+  }
+
   private async deliverVersion(
     subscription: SubscriptionMetadata,
     target?: TargetId,
@@ -122,7 +245,7 @@ export class SubscriptionDelivery {
       if (reused) return { kind: "delivered", delivery: reused }
     }
 
-    const refreshed = await this.refresh(subscription, selectedTarget)
+    const refreshed = await this.refresh(subscription, selectedTarget, cached)
     if (refreshed.kind === "unavailable") {
       await this.recordFailure(subscription, refreshed.error)
       const fallback = await this.repository.findArtifact(
@@ -184,6 +307,7 @@ export class SubscriptionDelivery {
   private async refresh(
     subscription: SubscriptionMetadata,
     target: TargetId,
+    existingArtifact: DeliveryArtifactMetadata | null = null,
   ): Promise<
     { kind: "ready"; artifact: DeliveryArtifact } | { kind: "unavailable"; error: Error }
   > {
@@ -211,31 +335,49 @@ export class SubscriptionDelivery {
       let failedNodeCount = 0
 
       if (this.checkNodes) {
-        const results = await this.checkNodes(compiled.renderedNodes)
-        const validNodes = results.filter((result) => result.ok).map((result) => result.node)
-        failedNodeCount = totalNodeCount - validNodes.length
-
-        if (validNodes.length === 0) {
-          const firstError = results.find((result) => !result.ok)?.error
-          return {
-            kind: "unavailable",
-            error: new Error(
-              firstError
-                ? `全部 ${totalNodeCount} 个节点检测失败：${firstError}`
-                : `全部 ${totalNodeCount} 个节点检测失败`,
-            ),
+        if (compiled.renderedNodes.length > MAX_INLINE_CHECK_NODES) {
+          // Too many nodes to probe inside one Worker request without hitting CF subrequest limits.
+          // Preserve an already-checked same-version artifact if one exists rather than overwriting it.
+          if (
+            existingArtifact?.subscriptionVersion === subscription.version &&
+            isCompatibleArtifact(existingArtifact)
+          ) {
+            const stored = await this.repository.readArtifact(
+              subscription.id,
+              target,
+              subscription.version,
+            )
+            if (stored && isCompatibleArtifact(stored)) {
+              return { kind: "ready", artifact: stored }
+            }
           }
-        }
+        } else {
+          const results = await this.checkNodes(compiled.renderedNodes)
+          const validNodes = results.filter((result) => result.ok).map((result) => result.node)
+          failedNodeCount = totalNodeCount - validNodes.length
 
-        if (failedNodeCount > 0) {
-          const rerendered = renderNodesForTarget(validNodes, target)
-          finalCompiled = {
-            ...compiled,
-            content: rerendered.content,
-            renderedNodes: rerendered.renderedNodes,
-            diagnostics: [...compiled.diagnostics, ...rerendered.diagnostics],
+          if (validNodes.length === 0) {
+            const firstError = results.find((result) => !result.ok)?.error
+            return {
+              kind: "unavailable",
+              error: new Error(
+                firstError
+                  ? `全部 ${totalNodeCount} 个节点检测失败：${firstError}`
+                  : `全部 ${totalNodeCount} 个节点检测失败`,
+              ),
+            }
           }
-          validateDocument(finalCompiled, target)
+
+          if (failedNodeCount > 0) {
+            const rerendered = renderNodesForTarget(validNodes, target)
+            finalCompiled = {
+              ...compiled,
+              content: rerendered.content,
+              renderedNodes: rerendered.renderedNodes,
+              diagnostics: [...compiled.diagnostics, ...rerendered.diagnostics],
+            }
+            validateDocument(finalCompiled, target)
+          }
         }
       }
 

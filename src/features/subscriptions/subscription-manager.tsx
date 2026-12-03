@@ -102,7 +102,7 @@ export function SubscriptionManager() {
   // history straight away so a reload cannot resurrect it, and the editor still has to read it after.
   const [handoffDraft, setHandoffDraft] = useState(subscriptionDraft)
   const save = useSaveSubscription()
-  const { checking, checkSubscriptions } = useRefreshSubscriptions()
+  const { checking, progress, checkSubscriptions } = useRefreshSubscriptions()
 
   const subscriptionsRef = useRef(subscriptions)
   useEffect(() => {
@@ -113,7 +113,12 @@ export function SubscriptionManager() {
   useEffect(() => {
     if (!loaded || initialChecked.current || subscriptions.length === 0) return
     initialChecked.current = true
-    void checkSubscriptions(subscriptions.map((item) => item.id))
+    const needsCheck = subscriptions.filter(
+      (item) => item.nodeCount === undefined && !item.lastError,
+    )
+    if (needsCheck.length > 0) {
+      void checkSubscriptions(needsCheck.map((item) => item.id))
+    }
   }, [checkSubscriptions, loaded, subscriptions])
 
   useEffect(() => {
@@ -122,7 +127,7 @@ export function SubscriptionManager() {
       if (document.visibilityState !== "visible") return
       const ids = subscriptionsRef.current.filter((item) => item.enabled).map((item) => item.id)
       if (ids.length > 0) void checkSubscriptions(ids)
-    }, DEFAULT_FRESH_ARTIFACT_MS)
+    }, DEFAULT_FRESH_ARTIFACT_MS * 5)
     return () => window.clearInterval(timer)
   }, [checkSubscriptions, loaded])
 
@@ -270,6 +275,7 @@ export function SubscriptionManager() {
               { notify: true },
             )
           }
+          progress={progress}
           status={status}
           onStatusChange={setStatus}
           onCreate={openCreate}

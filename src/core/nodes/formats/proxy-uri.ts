@@ -388,6 +388,7 @@ export function parseUri(line: string): CanonicalNode | null {
       return parseWireGuard(line)
     case "socks":
     case "socks5":
+    case "socks5h":
       return urlNode(new URL(line), "socks5")
     case "http":
     case "https": {

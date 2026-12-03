@@ -5,6 +5,7 @@ const decoder = new TextDecoder()
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 10_000
 export const DEFAULT_CHECK_CONCURRENCY = 4
+export const MAX_CHECK_BATCH = 8
 const MIN_PROBE_REMAIN_MS = 1500
 const MAX_HTTP_HEADER_BYTES = 16_384
 const MAX_HTTP_BODY_BYTES = 4096

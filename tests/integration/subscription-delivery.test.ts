@@ -467,4 +467,51 @@ describe("subscription delivery with D1 artifacts", () => {
     expect(afterUpdate?.nodeCount).toBeUndefined()
     expect(afterUpdate?.lastSuccessAt).toBeUndefined()
   })
+
+  test("parses socks5h:// URIs and supports batched prepareCheck/commitCheck for large subscriptions", async () => {
+    const lines = Array.from(
+      { length: 20 },
+      (_, index) =>
+        `${index % 2 === 0 ? "socks5h" : "socks5"}://user${index}:pass${index}@proxy${index}.example.com:1000`,
+    )
+    const { record, token } = await store.seed({
+      source: { type: "raw", content: lines.join("\n") },
+      defaultTarget: "mihomo",
+    })
+
+    const inlineChecker = vi.fn<() => Promise<[]>>(() => Promise.resolve([]))
+    const checkedService = new SubscriptionDelivery(repository, { checkNodes: inlineChecker })
+
+    const prepared = await checkedService.prepareCheck(record.id)
+    if (prepared.kind !== "ready") throw new Error("prepareCheck should succeed")
+    expect(prepared.nodes).toHaveLength(20)
+    expect(prepared.nodes.every((node) => node.type === "socks5")).toBe(true)
+
+    const validNodes = prepared.nodes.slice(0, 15)
+    const committed = await checkedService.commitCheck({
+      id: prepared.subscriptionId,
+      subscriptionVersion: prepared.subscriptionVersion,
+      target: prepared.target,
+      validNodes,
+      totalNodeCount: 20,
+      failedNodeCount: 5,
+      responseHeaders: prepared.responseHeaders,
+    })
+    expect(committed).toMatchObject({
+      kind: "refreshed",
+      artifact: { nodeCount: 15, totalNodeCount: 20, failedNodeCount: 5 },
+    })
+
+    // Even after the 60s fresh window expires, delivering a >12-node subscription preserves the
+    // batched-checked filtered artifact rather than running >12 sockets inline.
+    vi.setSystemTime(NOW + 120_000)
+    const delivered = await checkedService.deliver(token)
+    if (delivered.kind !== "delivered") throw new Error("Large subscription delivery failed")
+    expect(delivered.delivery.artifact).toMatchObject({
+      nodeCount: 15,
+      totalNodeCount: 20,
+      failedNodeCount: 5,
+    })
+    expect(inlineChecker).not.toHaveBeenCalled()
+  })
 })

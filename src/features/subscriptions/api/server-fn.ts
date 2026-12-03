@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start"
 import { getRequest } from "@tanstack/react-start/server"
 import { adminFunctionMiddleware } from "@/middleware/admin-function"
 import * as operations from "./operations"
+import type { CheckCandidate } from "./operations"
 
 /**
  * The browser's side of the channel. Return types are inferred from `operations`'s own signatures, so
@@ -57,7 +58,29 @@ export const rotateSubscriptionToken = createServerFn({ method: "POST" })
     operations.rotateSubscriptionToken({ id: data.id, origin: getRequest().url }),
   )
 
-export const refreshSubscription = createServerFn({ method: "POST" })
+export const prepareSubscriptionCheck = createServerFn({ method: "POST" })
   .middleware([adminFunctionMiddleware])
   .validator((input: { id: string }) => input)
-  .handler(({ data }) => operations.refreshSubscription(data))
+  .handler(({ data }) => operations.prepareSubscriptionCheck(data))
+
+export const checkNodeBatch = createServerFn({ method: "POST" })
+  .middleware([adminFunctionMiddleware])
+  .validator((input: { nodes: CheckCandidate[]; timeoutMs?: number }) => input)
+  .handler(({ data }) => operations.checkNodeBatch(data))
+
+export const commitSubscriptionCheck = createServerFn({ method: "POST" })
+  .middleware([adminFunctionMiddleware])
+  .validator(
+    (input: {
+      id: string
+      subscriptionVersion: number
+      target: string
+      nodesJson: string
+      validIndices: number[]
+      totalNodeCount: number
+      failedNodeCount: number
+      responseHeaders: Record<string, string>
+      firstError?: string
+    }) => input,
+  )
+  .handler(({ data }) => operations.commitSubscriptionCheck(data))

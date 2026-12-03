@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/select"
 import { SUBSCRIPTION_STATE_LABELS } from "./labels"
 import type { SubscriptionState } from "./labels"
+import type { CheckProgress } from "./queries"
 
 export type StatusFilter = SubscriptionState | "all"
 
@@ -26,6 +27,7 @@ export function SubscriptionToolbar({
   onCheck,
   onCreate,
   onStatusChange,
+  progress,
   status,
 }: {
   canCheck: boolean
@@ -33,8 +35,11 @@ export function SubscriptionToolbar({
   onCheck: () => void
   onCreate: () => void
   onStatusChange: (next: StatusFilter) => void
+  progress: CheckProgress | null
   status: StatusFilter
 }) {
+  const progressText =
+    progress && progress.total > 0 ? `检测中 ${progress.done}/${progress.total}` : "检测中…"
   return (
     <div className="flex items-center gap-2.5 md:gap-3">
       <Select
@@ -63,8 +68,10 @@ export function SubscriptionToolbar({
       </Select>
       <Button variant="outline" disabled={!canCheck || checking} onClick={onCheck}>
         <IconRefresh data-icon="inline-start" className={checking ? "animate-spin" : undefined} />
-        <span className="md:hidden">{checking ? "检测中" : "检测"}</span>
-        <span className="max-md:hidden">{checking ? "检测中…" : "立即检测"}</span>
+        <span className="md:hidden">
+          {checking ? (progress ? `${progress.done}/${progress.total}` : "检测中") : "检测"}
+        </span>
+        <span className="max-md:hidden">{checking ? progressText : "立即检测"}</span>
       </Button>
       {/* Same height as the status select beside it. */}
       <Button onClick={onCreate}>

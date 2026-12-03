@@ -17,6 +17,7 @@ const TYPE_ALIASES: Record<string, string> = {
   "shadowsocks": "ss",
   "shadowsocksr": "ssr",
   "socks": "socks5",
+  "socks5h": "socks5",
   "socks5-tls": "socks5",
   "tuic-v5": "tuic",
 }

@@ -1,9 +1,16 @@
-export { DEFAULT_FRESH_ARTIFACT_MS, SubscriptionDelivery } from "./delivery"
-export type { DeliveryOutcome, DeliveryResult, RefreshOutcome } from "./delivery"
+export { DEFAULT_FRESH_ARTIFACT_MS, MAX_INLINE_CHECK_NODES, SubscriptionDelivery } from "./delivery"
+export type {
+  CommitCheckOutcome,
+  DeliveryOutcome,
+  DeliveryResult,
+  PrepareCheckOutcome,
+  RefreshOutcome,
+} from "./delivery"
 export {
   createNodeChecker,
   DEFAULT_CHECK_CONCURRENCY,
   DEFAULT_CHECK_TIMEOUT_MS,
+  MAX_CHECK_BATCH,
 } from "./node-checker"
 export type {
   CheckNodesFn,

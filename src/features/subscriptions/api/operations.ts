@@ -1,6 +1,8 @@
 import { ConflictError, ValidationError } from "@/core/errors"
 import { TARGET_IDS } from "@/core/nodes"
-import type { TargetId } from "@/core/nodes"
+import type { CanonicalNode, TargetId } from "@/core/nodes"
+import { MAX_CHECK_BATCH } from "@/core/subscriptions"
+import { checkProxyNodes } from "@/platform/node-checker"
 import { subscriptionDelivery, subscriptionPublishing } from "@/server/subscription-services"
 import { AdminFailure } from "@/shared/admin-error"
 import type { CredentialPayload, SubscriptionListPayload, SubscriptionPayload } from "./contract"
@@ -100,17 +102,115 @@ export async function rotateSubscriptionToken({
   }
 }
 
-export async function refreshSubscription({ id }: { id: string }): Promise<{
-  status: "refreshed" | "unavailable"
+export interface CheckCandidate {
+  type: string
+  name: string
+  server: string
+  port: number
+  username?: string
+  password?: string
+  tls?: boolean
+}
+
+export async function prepareSubscriptionCheck({ id }: { id: string }): Promise<
+  | {
+      status: "ready"
+      subscriptionId: string
+      subscriptionVersion: number
+      target: TargetId
+      candidates: CheckCandidate[]
+      nodesJson: string
+      responseHeaders: Record<string, string>
+    }
+  | { status: "unavailable"; error: string }
+> {
+  const outcome = await subscriptionDelivery().prepareCheck(id)
+  if (outcome.kind === "not-found") {
+    throw new AdminFailure("not_found", "Subscription not found.")
+  }
+  if (outcome.kind === "unavailable") {
+    return { status: "unavailable", error: outcome.error.message }
+  }
+  return {
+    status: "ready",
+    subscriptionId: outcome.subscriptionId,
+    subscriptionVersion: outcome.subscriptionVersion,
+    target: outcome.target,
+    candidates: outcome.nodes.map((node) => ({
+      type: node.type,
+      name: node.name,
+      server: node.server,
+      port: node.port,
+      username: typeof node.username === "string" ? node.username : undefined,
+      password: typeof node.password === "string" ? node.password : undefined,
+      tls: typeof node.tls === "boolean" ? node.tls : undefined,
+    })),
+    nodesJson: JSON.stringify(outcome.nodes),
+    responseHeaders: outcome.responseHeaders,
+  }
+}
+
+export async function checkNodeBatch({
+  nodes,
+  timeoutMs,
+}: {
+  nodes: CheckCandidate[]
+  timeoutMs?: number
+}): Promise<{ results: Array<{ ok: boolean; error: string }> }> {
+  if (nodes.length > MAX_CHECK_BATCH) {
+    throw new AdminFailure("invalid_request", `Batch size cannot exceed ${MAX_CHECK_BATCH} nodes.`)
+  }
+  const results = await checkProxyNodes(nodes as CanonicalNode[], { timeoutMs })
+  return {
+    results: results.map((result) => ({ ok: result.ok, error: result.error })),
+  }
+}
+
+export async function commitSubscriptionCheck(input: {
+  id: string
+  subscriptionVersion: number
+  target: string
+  nodesJson: string
+  validIndices: number[]
+  totalNodeCount: number
+  failedNodeCount: number
+  responseHeaders: Record<string, string>
+  firstError?: string
+}): Promise<{
+  status: "refreshed" | "stale" | "unavailable"
   nodeCount?: number
   totalNodeCount?: number
   failedNodeCount?: number
   error?: string
 }> {
-  const outcome = await subscriptionDelivery().refreshById(id)
+  if (!TARGET_IDS.includes(input.target as TargetId)) {
+    throw new AdminFailure("invalid_request", `Unsupported client: ${input.target}`)
+  }
+  let allNodes: CanonicalNode[]
+  try {
+    const parsed: unknown = JSON.parse(input.nodesJson)
+    if (!Array.isArray(parsed)) throw new Error("nodesJson must be an array")
+    allNodes = parsed as CanonicalNode[]
+  } catch (error) {
+    throw new AdminFailure("invalid_request", "Invalid node payload.", { cause: error })
+  }
+  const validNodes = input.validIndices
+    .map((index) => allNodes[index])
+    .filter((node): node is CanonicalNode => Boolean(node))
+  const outcome = await subscriptionDelivery().commitCheck({
+    id: input.id,
+    subscriptionVersion: input.subscriptionVersion,
+    target: input.target as TargetId,
+    validNodes,
+    totalNodeCount: input.totalNodeCount,
+    failedNodeCount: input.failedNodeCount,
+    responseHeaders: input.responseHeaders,
+    firstError: input.firstError,
+  })
   if (outcome.kind === "not-found") {
     throw new AdminFailure("not_found", "Subscription not found.")
   }
+  if (outcome.kind === "stale") return { status: "stale" }
   if (outcome.kind === "unavailable") {
     return { status: "unavailable", error: outcome.error.message }
   }
