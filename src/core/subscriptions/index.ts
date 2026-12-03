@@ -1,5 +1,17 @@
 export { DEFAULT_FRESH_ARTIFACT_MS, SubscriptionDelivery } from "./delivery"
-export type { DeliveryOutcome, DeliveryResult } from "./delivery"
+export type { DeliveryOutcome, DeliveryResult, RefreshOutcome } from "./delivery"
+export {
+  createNodeChecker,
+  DEFAULT_CHECK_CONCURRENCY,
+  DEFAULT_CHECK_TIMEOUT_MS,
+} from "./node-checker"
+export type {
+  CheckNodesFn,
+  CheckNodesOptions,
+  NodeCheckResult,
+  SocketConnector,
+  TcpSocket,
+} from "./node-checker"
 export { SubscriptionPublishing } from "./publishing"
 export {
   MAX_REMOTE_URLS,

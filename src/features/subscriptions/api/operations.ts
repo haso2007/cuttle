@@ -1,7 +1,7 @@
 import { ConflictError, ValidationError } from "@/core/errors"
 import { TARGET_IDS } from "@/core/nodes"
 import type { TargetId } from "@/core/nodes"
-import { subscriptionPublishing } from "@/server/subscription-services"
+import { subscriptionDelivery, subscriptionPublishing } from "@/server/subscription-services"
 import { AdminFailure } from "@/shared/admin-error"
 import type { CredentialPayload, SubscriptionListPayload, SubscriptionPayload } from "./contract"
 
@@ -97,5 +97,27 @@ export async function rotateSubscriptionToken({
     subscription: rotated.subscription,
     token: rotated.token,
     url: new URL(`/subscribe/${rotated.token}`, origin).toString(),
+  }
+}
+
+export async function refreshSubscription({ id }: { id: string }): Promise<{
+  status: "refreshed" | "unavailable"
+  nodeCount?: number
+  totalNodeCount?: number
+  failedNodeCount?: number
+  error?: string
+}> {
+  const outcome = await subscriptionDelivery().refreshById(id)
+  if (outcome.kind === "not-found") {
+    throw new AdminFailure("not_found", "Subscription not found.")
+  }
+  if (outcome.kind === "unavailable") {
+    return { status: "unavailable", error: outcome.error.message }
+  }
+  return {
+    status: "refreshed",
+    nodeCount: outcome.artifact.nodeCount,
+    totalNodeCount: outcome.artifact.totalNodeCount,
+    failedNodeCount: outcome.artifact.failedNodeCount,
   }
 }

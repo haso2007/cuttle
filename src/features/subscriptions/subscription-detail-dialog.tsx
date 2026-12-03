@@ -32,7 +32,7 @@ import { useWebWorker } from "@/shared/web-worker"
 import { inspectSnapshot } from "./inspect-snapshot"
 import type { InspectedSnapshot } from "./inspect-snapshot"
 import type { InspectRequest, InspectResponse } from "./inspect-snapshot.worker"
-import { describeLastCompile, describeSource } from "./labels"
+import { describeLastCompile, describeSource, formatNodeCount } from "./labels"
 import { useSubscriptionSnapshot } from "./queries"
 import { SOURCE_TYPE_LABELS } from "./source-types"
 import { LABEL, StateLabel } from "./subscription-row"
@@ -245,7 +245,11 @@ export function SubscriptionDetailDialog({
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div className="grid grid-cols-2 border-b md:grid-cols-4">
-            <Stat label="节点数" value={subscription.nodeCount?.toString() ?? "—"} />
+            <Stat
+              label="节点数"
+              value={formatNodeCount(subscription)}
+              tone={(subscription.failedNodeCount ?? 0) > 0 ? "text-destructive" : undefined}
+            />
             <Stat label="客户端" value={targetLabel(subscription.defaultTarget)} />
             <Stat
               label="最近编译"
@@ -287,6 +291,15 @@ export function SubscriptionDetailDialog({
               <span className={cn(LABEL, "text-destructive")}>最近错误</span>
               <span className="text-[12.5px] leading-relaxed text-destructive">
                 {subscription.lastError}
+              </span>
+            </div>
+          ) : (subscription.failedNodeCount ?? 0) > 0 ? (
+            <div className="flex flex-col gap-1 border-b bg-destructive/5 p-4 md:px-6">
+              <span className={cn(LABEL, "text-destructive")}>节点检测告警</span>
+              <span className="text-[12.5px] leading-relaxed text-destructive">
+                最近一次检测发现 {subscription.failedNodeCount} /{" "}
+                {subscription.totalNodeCount ?? subscription.nodeCount ?? 0}{" "}
+                个节点失效，对外订阅已自动过滤这些节点。
               </span>
             </div>
           ) : null}

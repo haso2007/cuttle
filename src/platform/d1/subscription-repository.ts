@@ -63,6 +63,14 @@ export class D1SubscriptionRepository
     return row ? metadataFromRow(row) : null
   }
 
+  async findMetadataById(id: string) {
+    const row = await this.database
+      .prepare(`SELECT ${SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE id = ?`)
+      .bind(id)
+      .first<SubscriptionRow>()
+    return row ? metadataFromRow(row) : null
+  }
+
   async findSource(id: string, version: number) {
     const json = await this.source(id, version)
     return json ? sourceFromJson(id, json) : null
@@ -96,7 +104,10 @@ export class D1SubscriptionRepository
   async list() {
     const result = await this.database
       .prepare(
-        `SELECT ${LISTED_SUBSCRIPTION_COLUMNS}, artifact.node_count
+        `SELECT ${LISTED_SUBSCRIPTION_COLUMNS},
+                artifact.node_count,
+                artifact.total_node_count,
+                artifact.failed_node_count
            FROM subscriptions AS subscription
            LEFT JOIN compiled_artifacts AS artifact
              ON artifact.subscription_id = subscription.id
@@ -151,7 +162,7 @@ export class D1SubscriptionRepository
           .prepare(
             `UPDATE subscriptions SET
                name = ?, source_type = ?, default_target = ?, processors_json = ?, enabled = ?,
-               version = ?, updated_at = ?, last_error = ?
+               version = ?, updated_at = ?, last_success_at = NULL, last_error = ?
              WHERE id = ?`,
           )
           .bind(
@@ -273,15 +284,17 @@ export class D1SubscriptionRepository
         .prepare(
           `INSERT INTO compiled_artifacts (
              subscription_id, target, subscription_version, etag,
-             node_count, response_headers_json, created_at
+             node_count, total_node_count, failed_node_count, response_headers_json, created_at
            )
-           SELECT ?, ?, ?, ?, ?, ?, ?
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
            FROM subscriptions
            WHERE id = ? AND version = ?
            ON CONFLICT(subscription_id, target) DO UPDATE SET
              subscription_version = excluded.subscription_version,
              etag = excluded.etag,
              node_count = excluded.node_count,
+             total_node_count = excluded.total_node_count,
+             failed_node_count = excluded.failed_node_count,
              response_headers_json = excluded.response_headers_json,
              created_at = excluded.created_at`,
         )
@@ -291,6 +304,8 @@ export class D1SubscriptionRepository
           artifact.subscriptionVersion,
           artifact.etag,
           artifact.nodeCount,
+          artifact.totalNodeCount ?? artifact.nodeCount,
+          artifact.failedNodeCount ?? 0,
           JSON.stringify(artifact.responseHeaders),
           artifact.createdAt,
           artifact.subscriptionId,

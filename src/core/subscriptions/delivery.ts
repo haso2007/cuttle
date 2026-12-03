@@ -1,7 +1,8 @@
 import { ValidationError } from "@/core/errors"
-import { compileNodeList } from "@/core/nodes"
+import { compileNodeList, renderNodesForTarget } from "@/core/nodes"
 import type { TargetId } from "@/core/nodes"
 import { validateDocument } from "./document-validation"
+import type { CheckNodesFn } from "./node-checker"
 import { readSubscriptionSource, subscriptionSourceHosts } from "./source-resolver"
 import type { ResolveSourceOptions } from "./source-resolver"
 import { isPlausibleToken } from "./token"
@@ -29,16 +30,23 @@ export type DeliveryOutcome =
   | { kind: "disabled" }
   | { kind: "unavailable"; error: Error }
 
+export type RefreshOutcome =
+  | { kind: "refreshed"; artifact: DeliveryArtifactMetadata }
+  | { kind: "not-found" }
+  | { kind: "unavailable"; error: Error }
+
 interface SubscriptionDeliveryOptions {
   freshArtifactMs?: number
   maxStaleMs?: number
   resolveHost?: ResolveSourceOptions["resolveHost"]
+  checkNodes?: CheckNodesFn
 }
 
 export class SubscriptionDelivery {
   private readonly freshArtifactMs: number
   private readonly maxStaleMs: number
   private readonly resolveHost: ResolveSourceOptions["resolveHost"]
+  private readonly checkNodes: CheckNodesFn | undefined
 
   constructor(
     private readonly repository: SubscriptionDeliveryRepository,
@@ -47,6 +55,7 @@ export class SubscriptionDelivery {
     this.freshArtifactMs = options.freshArtifactMs ?? DEFAULT_FRESH_ARTIFACT_MS
     this.maxStaleMs = options.maxStaleMs ?? DEFAULT_MAX_STALE_MS
     this.resolveHost = options.resolveHost
+    this.checkNodes = options.checkNodes
   }
 
   async deliver(
@@ -71,6 +80,30 @@ export class SubscriptionDelivery {
       kind: "unavailable",
       error: new Error("The subscription kept changing during delivery."),
     }
+  }
+
+  /**
+   * Forces a fresh compile + connectivity check for a subscription's default target and persists
+   * the resulting artifact or failure state. Used by the admin dashboard for live health status.
+   */
+  async refreshById(id: string): Promise<RefreshOutcome> {
+    const subscription = await this.repository.findMetadataById(id)
+    if (!subscription) return { kind: "not-found" }
+    const refreshed = await this.refresh(subscription, subscription.defaultTarget)
+    if (refreshed.kind === "unavailable") {
+      await this.recordFailure(subscription, refreshed.error)
+      return refreshed
+    }
+    try {
+      await this.repository.saveArtifactIfCurrent(refreshed.artifact, refreshed.artifact.createdAt)
+    } catch (error) {
+      console.warn("Unable to save refreshed subscription artifact", {
+        subscriptionId: subscription.id,
+        target: subscription.defaultTarget,
+        error,
+      })
+    }
+    return { kind: "refreshed", artifact: refreshed.artifact }
   }
 
   private async deliverVersion(
@@ -172,13 +205,49 @@ export class SubscriptionDelivery {
         processors: subscription.processors,
       })
       validateDocument(compiled, target)
+
+      let finalCompiled = compiled
+      const totalNodeCount = compiled.renderedNodes.length
+      let failedNodeCount = 0
+
+      if (this.checkNodes) {
+        const results = await this.checkNodes(compiled.renderedNodes)
+        const validNodes = results.filter((result) => result.ok).map((result) => result.node)
+        failedNodeCount = totalNodeCount - validNodes.length
+
+        if (validNodes.length === 0) {
+          const firstError = results.find((result) => !result.ok)?.error
+          return {
+            kind: "unavailable",
+            error: new Error(
+              firstError
+                ? `全部 ${totalNodeCount} 个节点检测失败：${firstError}`
+                : `全部 ${totalNodeCount} 个节点检测失败`,
+            ),
+          }
+        }
+
+        if (failedNodeCount > 0) {
+          const rerendered = renderNodesForTarget(validNodes, target)
+          finalCompiled = {
+            ...compiled,
+            content: rerendered.content,
+            renderedNodes: rerendered.renderedNodes,
+            diagnostics: [...compiled.diagnostics, ...rerendered.diagnostics],
+          }
+          validateDocument(finalCompiled, target)
+        }
+      }
+
       return {
         kind: "ready",
         artifact: await wrapArtifact({
-          compiled,
+          compiled: finalCompiled,
           subscription,
           target,
           responseHeaders: resolved.source.responseHeaders,
+          totalNodeCount,
+          failedNodeCount,
         }),
       }
     } catch (error) {

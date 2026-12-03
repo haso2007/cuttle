@@ -1,7 +1,7 @@
 import { cn } from "tailwind-variants"
 import { targetLabel } from "@/core/nodes"
 import type { SubscriptionSummary } from "@/core/subscriptions"
-import { describeLastCompile } from "./labels"
+import { describeLastCompile, formatNodeCount, hasSubscriptionFailure } from "./labels"
 import { SOURCE_TYPE_LABELS } from "./source-types"
 import { EnabledSwitch, LABEL, RowActions, StateLabel } from "./subscription-row"
 import type { SubscriptionRowActions } from "./subscription-row"
@@ -18,10 +18,11 @@ export function SubscriptionCards({
     <div className="flex flex-col md:hidden">
       {subscriptions.map((subscription) => {
         const compile = describeLastCompile(subscription)
+        const hasFailedNodes = (subscription.failedNodeCount ?? 0) > 0
         return (
           <div
             key={subscription.id}
-            data-failed={Boolean(subscription.lastError)}
+            data-failed={hasSubscriptionFailure(subscription)}
             className="flex flex-col gap-3 border-b px-4 py-4 data-[failed=true]:bg-destructive/5"
           >
             <div className="flex items-start justify-between gap-3">
@@ -54,7 +55,14 @@ export function SubscriptionCards({
               </div>
               <div className="flex flex-col gap-0.75">
                 <span className={LABEL}>节点</span>
-                <span className="text-xs font-medium">{subscription.nodeCount ?? "—"}</span>
+                <span
+                  className={cn(
+                    "text-xs font-medium tabular-nums",
+                    hasFailedNodes ? "text-destructive" : undefined,
+                  )}
+                >
+                  {formatNodeCount(subscription)}
+                </span>
               </div>
               <div className="flex flex-col gap-0.75">
                 <span className={LABEL}>最近编译</span>

@@ -31,6 +31,8 @@ export function artifactFixture(
     subscriptionVersion: 1,
     etag: '"fixture-etag"',
     nodeCount: 1,
+    totalNodeCount: 1,
+    failedNodeCount: 0,
     content: NODE_LINE,
     responseHeaders: { "subscription-userinfo": "upload=1" },
     createdAt: "2026-01-01T00:00:00.000Z",

@@ -12,7 +12,7 @@ export function SubscriptionMetrics({ subscriptions }: { subscriptions: Subscrip
     { label: "订阅总数", note: "全部持久化", value: subscriptions.length },
     { label: "已启用", note: "对外可取", value: enabled },
     { label: "最近失败", note: "需要处理", value: failed, alert: failed > 0 },
-    { label: "节点总数", note: "最新快照", value: nodes },
+    { label: "节点总数", note: "有效节点", value: nodes },
   ]
 
   return (

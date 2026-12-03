@@ -48,15 +48,34 @@ export const SUBSCRIPTION_STATE_LABELS = Object.entries(SUBSCRIPTION_STATES).map
 
 /**
  * The one classification behind the row label, the status filter and the metric. A failed compile
- * outranks enabled/disabled because that is what the row already says the subscription is: a filter
- * or a count that disagreed with the visible label would describe a different set than the one on
- * screen.
+ * or partial node connectivity failure outranks enabled/disabled because that is what the row says
+ * the subscription is: a filter or a count that disagreed with the visible label would describe a
+ * different set than the one on screen.
  */
+export function hasSubscriptionFailure(subscription: SubscriptionSummary) {
+  return Boolean(subscription.lastError) || (subscription.failedNodeCount ?? 0) > 0
+}
+
 export function subscriptionState(subscription: SubscriptionSummary): SubscriptionState {
-  if (subscription.lastError) return "failed"
+  if (hasSubscriptionFailure(subscription)) return "failed"
   return subscription.enabled ? "enabled" : "disabled"
 }
 
 export function describeSubscriptionState(subscription: SubscriptionSummary) {
   return SUBSCRIPTION_STATES[subscriptionState(subscription)]
+}
+
+export function formatNodeCount(subscription: SubscriptionSummary) {
+  if (subscription.nodeCount == null) return "—"
+  const total = subscription.totalNodeCount ?? subscription.nodeCount
+  return `${subscription.nodeCount} / ${total}`
+}
+
+export function describeSubscriptionFailure(subscription: SubscriptionSummary) {
+  if (subscription.lastError) {
+    return `${subscription.name} 最近一次检测/编译失败：${subscription.lastError}`
+  }
+  const failed = subscription.failedNodeCount ?? 0
+  const total = subscription.totalNodeCount ?? subscription.nodeCount ?? 0
+  return `${subscription.name} 有 ${failed} / ${total} 个节点检测失效（对外已自动过滤）`
 }

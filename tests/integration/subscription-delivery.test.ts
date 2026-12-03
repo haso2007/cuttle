@@ -367,4 +367,104 @@ describe("subscription delivery with D1 artifacts", () => {
     expect(outcome.delivery.artifact.etag).toMatch(/^"cuttle-v2-[a-f0-9]{64}"$/)
     expect(await repository.findById(record.id)).not.toBeNull()
   })
+
+  test("filters dead nodes out of delivered output and records valid/total/failed counts", async () => {
+    const { record, token } = await store.seed({
+      source: {
+        type: "raw",
+        content: [
+          "socks5://user:pass@good.example.com:1080#Good",
+          "socks5://user:pass@bad.example.com:1080#Bad",
+        ].join("\n"),
+      },
+      defaultTarget: "mihomo",
+    })
+
+    const checkedService = new SubscriptionDelivery(repository, {
+      checkNodes: (nodes) =>
+        Promise.resolve(
+          nodes.map((node) => ({
+            ok: node.server === "good.example.com",
+            node,
+            protocol: "socks5",
+            ip: node.server === "good.example.com" ? "203.0.113.1" : "",
+            ms: 10,
+            error: node.server === "good.example.com" ? "" : "SOCKS5 用户名或密码错误",
+          })),
+        ),
+    })
+
+    const outcome = await checkedService.deliver(token)
+    if (outcome.kind !== "delivered") throw new Error("Partial valid nodes should be delivered")
+    expect(outcome.delivery.content).toContain("good.example.com")
+    expect(outcome.delivery.content).not.toContain("bad.example.com")
+    expect(outcome.delivery.artifact).toMatchObject({
+      nodeCount: 1,
+      totalNodeCount: 2,
+      failedNodeCount: 1,
+    })
+
+    const list = await repository.list()
+    const listed = list.find((item) => item.id === record.id)
+    expect(listed).toMatchObject({
+      nodeCount: 1,
+      totalNodeCount: 2,
+      failedNodeCount: 1,
+      lastError: undefined,
+    })
+  })
+
+  test("marks subscription unavailable when all nodes fail check and supports refreshById", async () => {
+    const { record } = await store.seed({
+      source: {
+        type: "raw",
+        content: "socks5://user:pass@dead.example.com:1080#Dead",
+      },
+      defaultTarget: "mihomo",
+    })
+
+    let alive = false
+    const checkedService = new SubscriptionDelivery(repository, {
+      checkNodes: (nodes) =>
+        Promise.resolve(
+          nodes.map((node) => ({
+            ok: alive,
+            node,
+            protocol: "socks5",
+            ip: "",
+            ms: 12,
+            error: alive ? "" : "连接代理超时",
+          })),
+        ),
+    })
+
+    const failed = await checkedService.refreshById(record.id)
+    expect(failed.kind).toBe("unavailable")
+    const failedList = await repository.list()
+    const failedRow = failedList.find((item) => item.id === record.id)
+    expect(failedRow?.lastError).toContain("全部 1 个节点检测失败")
+    expect(failedRow?.nodeCount).toBeUndefined()
+
+    alive = true
+    const recovered = await checkedService.refreshById(record.id)
+    expect(recovered).toMatchObject({
+      kind: "refreshed",
+      artifact: { nodeCount: 1, totalNodeCount: 1, failedNodeCount: 0 },
+    })
+    const recoveredList = await repository.list()
+    const recoveredRow = recoveredList.find((item) => item.id === record.id)
+    expect(recoveredRow).toMatchObject({
+      nodeCount: 1,
+      totalNodeCount: 1,
+      failedNodeCount: 0,
+      lastError: undefined,
+    })
+    expect(recoveredRow?.lastSuccessAt).toBeDefined()
+
+    await repository.update({ ...record, name: "Updated", version: 2 }, 1)
+    const afterUpdateList = await repository.list()
+    const afterUpdate = afterUpdateList.find((item) => item.id === record.id)
+    expect(afterUpdate?.nodeCount).toBeUndefined()
+    expect(afterUpdate?.lastSuccessAt).toBeUndefined()
+  })
 })

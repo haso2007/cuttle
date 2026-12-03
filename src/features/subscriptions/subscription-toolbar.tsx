@@ -1,4 +1,4 @@
-import { IconPlus } from "@tabler/icons-react"
+import { IconPlus, IconRefresh } from "@tabler/icons-react"
 import { cn } from "tailwind-variants"
 import { Button } from "@/components/ui/button"
 import {
@@ -19,12 +19,18 @@ const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   ...SUBSCRIPTION_STATE_LABELS,
 ]
 
-/** The status filter and "新建" button. Sits beside the page's own title inside the toolbar row. */
+/** The status filter, live check trigger, and "新建" button beside the page title. */
 export function SubscriptionToolbar({
+  canCheck,
+  checking,
+  onCheck,
   onCreate,
   onStatusChange,
   status,
 }: {
+  canCheck: boolean
+  checking: boolean
+  onCheck: () => void
   onCreate: () => void
   onStatusChange: (next: StatusFilter) => void
   status: StatusFilter
@@ -55,6 +61,11 @@ export function SubscriptionToolbar({
           </SelectGroup>
         </SelectContent>
       </Select>
+      <Button variant="outline" disabled={!canCheck || checking} onClick={onCheck}>
+        <IconRefresh data-icon="inline-start" className={checking ? "animate-spin" : undefined} />
+        <span className="md:hidden">{checking ? "检测中" : "检测"}</span>
+        <span className="max-md:hidden">{checking ? "检测中…" : "立即检测"}</span>
+      </Button>
       {/* Same height as the status select beside it. */}
       <Button onClick={onCreate}>
         <IconPlus data-icon="inline-start" />

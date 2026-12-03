@@ -8,6 +8,7 @@ import { NODE_LINE, NODE_URI } from "../support/subscriptions"
 const database = testEnv.MIGRATION_DB
 const initial = migration("0001_create_schema.sql")
 const upgrade = migration("0002_update_subscriptions.sql")
+const healthCounts = migration("0003_add_artifact_health_counts.sql")
 const repository = new D1SubscriptionRepository(database)
 
 beforeEach(async () => {
@@ -68,7 +69,7 @@ describe("upgrading an existing version 0001 database", () => {
       legacySubscription("shadowrocket"),
       legacySubscription("surge"),
     ])
-    await applyD1Migrations(database, [initial, upgrade])
+    await applyD1Migrations(database, [initial, upgrade, healthCounts])
     expect(await storedTarget(surge.id)).toStrictEqual({ default_target: "surge", version: 8 })
     expect(await storedTarget(rocket.id)).toStrictEqual({ default_target: "v2ray", version: 8 })
     expect(await storedTarget(unchanged.id)).toStrictEqual({ default_target: "surge", version: 7 })
@@ -93,8 +94,11 @@ describe("upgrading an existing version 0001 database", () => {
     if (!current) throw new Error("Migrated subscription disappeared")
     expect(await repository.update({ ...current, name: "winner", version: 9 }, 8)).toBe("updated")
     expect(await repository.update({ ...current, name: "loser", version: 9 }, 8)).toBe("conflict")
-    await applyD1Migrations(database, [initial, upgrade])
+    await applyD1Migrations(database, [initial, upgrade, healthCounts])
     expect(await storedTarget(surge.id)).toStrictEqual({ default_target: "surge", version: 9 })
+    const listed = await repository.list()
+    const unchangedRow = listed.find((item) => item.id === unchanged.id)
+    expect(unchangedRow).toMatchObject({ nodeCount: 1, totalNodeCount: 1, failedNodeCount: 0 })
   })
 
   test("rolls back a failed upgrade and can retry without losing old data", async () => {
@@ -109,7 +113,7 @@ describe("upgrading an existing version 0001 database", () => {
     expect(await storedTarget(legacy.id)).toStrictEqual({ default_target: "surge-mac", version: 7 })
     expect(await cachedRows(legacy.id)).toBe(1)
     await database.prepare("DROP TRIGGER fail_upgrade").run()
-    await applyD1Migrations(database, [initial, upgrade])
+    await applyD1Migrations(database, [initial, upgrade, healthCounts])
     expect(await storedTarget(legacy.id)).toStrictEqual({ default_target: "surge", version: 8 })
     expect(await repository.findMetadataByToken(legacy.token)).toMatchObject({ id: legacy.id })
     expect(await repository.findSource(legacy.id, 8)).toStrictEqual(legacy.source)

@@ -45,10 +45,14 @@ export interface SubscriptionSummary extends Omit<SubscriptionRecord, "source" |
   sourceType: SubscriptionSource["type"]
   processorCount: number
   /**
-   * Nodes in the compiled artifact for `defaultTarget` at the current `version`. Undefined until
-   * that exact version has been compiled, matching what the delivery path is willing to reuse.
+   * Valid nodes in the compiled artifact for `defaultTarget` at the current `version`. Undefined
+   * until that exact version has been compiled, matching what the delivery path is willing to reuse.
    */
   nodeCount?: number
+  /** Total rendered nodes before connectivity filtering for the current artifact. */
+  totalNodeCount?: number
+  /** Number of rendered nodes that failed connectivity checking for the current artifact. */
+  failedNodeCount?: number
 }
 
 /**
@@ -62,6 +66,8 @@ export interface DeliveryArtifactMetadata {
   subscriptionVersion: number
   etag: string
   nodeCount: number
+  totalNodeCount?: number
+  failedNodeCount?: number
   /** The traffic metadata the upstream stated, forwarded to the subscriber unchanged. */
   responseHeaders: Record<string, string>
   createdAt: string
@@ -89,6 +95,8 @@ export interface SubscriptionPublishingRepository {
 export interface SubscriptionDeliveryRepository {
   /** The delivery path: metadata now, source only if something has to be rebuilt from it. */
   findMetadataByToken(token: string): Promise<SubscriptionMetadata | null>
+  /** Admin refresh path: metadata by subscription id, without requiring the subscriber token. */
+  findMetadataById(id: string): Promise<SubscriptionMetadata | null>
   /** Null if the source is missing or the subscription has advanced. */
   findSource(id: string, version: number): Promise<SubscriptionSource | null>
   /** Metadata is reusable only with an existing body and the requested current version. */

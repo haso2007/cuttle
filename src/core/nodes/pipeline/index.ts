@@ -1,7 +1,8 @@
 import { ValidationError } from "@/core/errors"
 import { processNodes } from "../processors"
 import { targetDefinition } from "../targets"
-import type { CompileRequest, CompileResult, InspectResult } from "../types"
+import type { TargetId } from "../targets"
+import type { CanonicalNode, CompileRequest, CompileResult, InspectResult } from "../types"
 import { validateCanonical } from "./canonical-validation"
 import { canonicalize } from "./canonicalize"
 import { MAX_SOURCE_SIZE, prepareInput } from "./input"
@@ -68,5 +69,16 @@ export function compileNodeList(request: CompileRequest): CompileResult {
       ...validated.diagnostics,
       ...rendered.diagnostics,
     ],
+  }
+}
+
+/** Re-renders an already-validated node list for a target (e.g. after connectivity filtering). */
+export function renderNodesForTarget(nodes: CanonicalNode[], target: TargetId) {
+  const definition = targetDefinition(target)
+  const rendered = renderDocument(nodes, definition)
+  return {
+    ...rendered,
+    contentType: definition.contentType,
+    fileExtension: definition.fileExtension,
   }
 }

@@ -56,3 +56,8 @@ export const rotateSubscriptionToken = createServerFn({ method: "POST" })
   .handler(({ data }) =>
     operations.rotateSubscriptionToken({ id: data.id, origin: getRequest().url }),
   )
+
+export const refreshSubscription = createServerFn({ method: "POST" })
+  .middleware([adminFunctionMiddleware])
+  .validator((input: { id: string }) => input)
+  .handler(({ data }) => operations.refreshSubscription(data))

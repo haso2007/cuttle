@@ -20,6 +20,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { DEFAULT_FRESH_ARTIFACT_MS } from "@/core/subscriptions"
 import type { SubscriptionDraft, SubscriptionSummary } from "@/core/subscriptions"
 import { useDeferredClose } from "@/shared/deferred-close"
 import { showSuccess } from "@/shared/notify"
@@ -31,8 +32,13 @@ import {
 } from "./editor/editor-values"
 import type { EditorValues } from "./editor/editor-values"
 import { SubscriptionEditor } from "./editor/subscription-editor"
-import { subscriptionState } from "./labels"
-import { useSaveSubscription, useSubscription, useSubscriptions } from "./queries"
+import { describeSubscriptionFailure, hasSubscriptionFailure, subscriptionState } from "./labels"
+import {
+  useRefreshSubscriptions,
+  useSaveSubscription,
+  useSubscription,
+  useSubscriptions,
+} from "./queries"
 import { SubscriptionCards } from "./subscription-cards"
 import { SubscriptionDetailDialog } from "./subscription-detail-dialog"
 import { SubscriptionMetrics } from "./subscription-metrics"
@@ -96,6 +102,29 @@ export function SubscriptionManager() {
   // history straight away so a reload cannot resurrect it, and the editor still has to read it after.
   const [handoffDraft, setHandoffDraft] = useState(subscriptionDraft)
   const save = useSaveSubscription()
+  const { checking, checkSubscriptions } = useRefreshSubscriptions()
+
+  const subscriptionsRef = useRef(subscriptions)
+  useEffect(() => {
+    subscriptionsRef.current = subscriptions
+  }, [subscriptions])
+
+  const initialChecked = useRef(false)
+  useEffect(() => {
+    if (!loaded || initialChecked.current || subscriptions.length === 0) return
+    initialChecked.current = true
+    void checkSubscriptions(subscriptions.map((item) => item.id))
+  }, [checkSubscriptions, loaded, subscriptions])
+
+  useEffect(() => {
+    if (!loaded) return
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return
+      const ids = subscriptionsRef.current.filter((item) => item.enabled).map((item) => item.id)
+      if (ids.length > 0) void checkSubscriptions(ids)
+    }, DEFAULT_FRESH_ARTIFACT_MS)
+    return () => window.clearInterval(timer)
+  }, [checkSubscriptions, loaded])
 
   const activeId = search.mode === "create" ? null : (search.id ?? null)
   const record = useSubscription(activeId)
@@ -176,7 +205,7 @@ export function SubscriptionManager() {
   const detailSurface = useDeferredClose(Boolean(selected), close)
 
   const visible = subscriptions.filter((item) => matchesStatus(item, status))
-  const failures = subscriptions.filter((item) => item.lastError)
+  const failures = subscriptions.filter((item) => hasSubscriptionFailure(item))
 
   function listBody() {
     if (failure) {
@@ -232,7 +261,19 @@ export function SubscriptionManager() {
     <div className="flex flex-1 flex-col">
       <div className={TOOLBAR_ROW}>
         <h1 className={TOOLBAR_TITLE}>全部订阅</h1>
-        <SubscriptionToolbar status={status} onStatusChange={setStatus} onCreate={openCreate} />
+        <SubscriptionToolbar
+          canCheck={subscriptions.length > 0}
+          checking={checking}
+          onCheck={() =>
+            void checkSubscriptions(
+              subscriptions.map((item) => item.id),
+              { notify: true },
+            )
+          }
+          status={status}
+          onStatusChange={setStatus}
+          onCreate={openCreate}
+        />
       </div>
 
       {subscriptions.length > 0 ? <SubscriptionMetrics subscriptions={subscriptions} /> : null}
@@ -265,8 +306,8 @@ export function SubscriptionManager() {
         <div className="mt-auto flex flex-none items-center gap-2.5 border-t bg-sidebar px-4 py-3.5 md:px-5">
           <IconAlertTriangle className="size-3.5 shrink-0 text-destructive" />
           <span className="text-[12.5px] leading-relaxed text-destructive">
-            {failures[0].name} 最近一次编译失败：{failures[0].lastError}
-            {failures.length > 1 ? `（另有 ${failures.length - 1} 条同样失败）` : ""}
+            {describeSubscriptionFailure(failures[0])}
+            {failures.length > 1 ? `（另有 ${failures.length - 1} 条同样异常）` : ""}
           </span>
         </div>
       ) : null}

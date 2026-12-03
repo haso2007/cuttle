@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/table"
 import { targetLabel } from "@/core/nodes"
 import type { SubscriptionSummary } from "@/core/subscriptions"
-import { describeLastCompile } from "./labels"
+import { describeLastCompile, formatNodeCount, hasSubscriptionFailure } from "./labels"
 import { SOURCE_TYPE_LABELS } from "./source-types"
 import { EnabledSwitch, META, RowActions, RowControls, StateLabel } from "./subscription-row"
 import type { SubscriptionRowActions } from "./subscription-row"
@@ -40,10 +40,11 @@ export function SubscriptionTable({
         <TableBody>
           {subscriptions.map((subscription) => {
             const compile = describeLastCompile(subscription)
+            const hasFailedNodes = (subscription.failedNodeCount ?? 0) > 0
             return (
               <TableRow
                 key={subscription.id}
-                data-failed={Boolean(subscription.lastError)}
+                data-failed={hasSubscriptionFailure(subscription)}
                 className="cursor-pointer data-[failed=true]:bg-destructive/5"
                 onClick={() => actions.onSelect(subscription)}
               >
@@ -80,8 +81,13 @@ export function SubscriptionTable({
                     {targetLabel(subscription.defaultTarget)}
                   </span>
                 </TableCell>
-                <TableCell className="text-right text-sm font-semibold tabular-nums">
-                  {subscription.nodeCount ?? "—"}
+                <TableCell
+                  className={cn(
+                    "text-right text-sm font-semibold tabular-nums",
+                    hasFailedNodes ? "text-destructive" : undefined,
+                  )}
+                >
+                  {formatNodeCount(subscription)}
                 </TableCell>
                 <TableCell
                   className={cn(

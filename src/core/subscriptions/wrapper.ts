@@ -24,6 +24,8 @@ export async function wrapArtifact(input: {
   subscription: SubscriptionMetadata
   target: TargetId
   responseHeaders: Record<string, string>
+  totalNodeCount?: number
+  failedNodeCount?: number
 }): Promise<DeliveryArtifact> {
   const { compiled, subscription, target, responseHeaders } = input
   return {
@@ -33,6 +35,8 @@ export async function wrapArtifact(input: {
     etag: `"${OUTPUT_FORMAT}-${await sha256Hex(compiled.content)}"`,
     content: compiled.content,
     nodeCount: compiled.renderedNodes.length,
+    totalNodeCount: input.totalNodeCount ?? compiled.renderedNodes.length,
+    failedNodeCount: input.failedNodeCount ?? 0,
     responseHeaders,
     createdAt: new Date().toISOString(),
   }

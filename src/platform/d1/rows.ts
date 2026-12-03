@@ -24,6 +24,8 @@ export interface SubscriptionRow {
   last_success_at: string | null
   last_error: string | null
   node_count?: number | null
+  total_node_count?: number | null
+  failed_node_count?: number | null
 }
 
 export interface ArtifactRow {
@@ -32,6 +34,8 @@ export interface ArtifactRow {
   subscription_version: number
   etag: string
   node_count: number
+  total_node_count?: number | null
+  failed_node_count?: number | null
   response_headers_json: string
   created_at: string
 }
@@ -51,7 +55,8 @@ export const SUBSCRIPTION_COLUMNS = `
  * row this reads — including the one handed to `artifactFromRow`, which is stored and served.
  */
 export const ARTIFACT_COLUMNS = `
-  subscription_id, target, subscription_version, etag, node_count, response_headers_json, created_at
+  subscription_id, target, subscription_version, etag, node_count, total_node_count,
+  failed_node_count, response_headers_json, created_at
 `
 
 export const LISTED_SUBSCRIPTION_COLUMNS = SUBSCRIPTION_COLUMNS.split(",")
@@ -119,6 +124,8 @@ export function summaryFromRow(row: SubscriptionRow): SubscriptionSummary {
     lastSuccessAt: row.last_success_at ?? undefined,
     lastError: row.last_error ?? undefined,
     nodeCount: row.node_count ?? undefined,
+    totalNodeCount: row.node_count != null ? (row.total_node_count ?? row.node_count) : undefined,
+    failedNodeCount: row.node_count != null ? (row.failed_node_count ?? 0) : undefined,
   }
 }
 
@@ -132,6 +139,8 @@ export function artifactFromRow(row: ArtifactRow): DeliveryArtifactMetadata {
     subscriptionVersion: row.subscription_version,
     etag: row.etag,
     nodeCount: row.node_count,
+    totalNodeCount: row.total_node_count ?? row.node_count,
+    failedNodeCount: row.failed_node_count ?? 0,
     responseHeaders: JSON.parse(row.response_headers_json) as Record<string, string>,
     createdAt: row.created_at,
   }
