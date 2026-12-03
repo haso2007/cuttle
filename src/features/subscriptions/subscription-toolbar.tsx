@@ -1,4 +1,4 @@
-import { IconPlus, IconRefresh } from "@tabler/icons-react"
+import { IconClock, IconPlus, IconRefresh } from "@tabler/icons-react"
 import { cn } from "tailwind-variants"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,24 +15,39 @@ import type { CheckProgress } from "./queries"
 
 export type StatusFilter = SubscriptionState | "all"
 
+export const DEFAULT_CHECK_INTERVAL_MINUTES = 60
+
+export const CHECK_INTERVAL_OPTIONS = [
+  { label: "自动测活：关闭", value: "0" },
+  { label: "每 15 分钟", value: "15" },
+  { label: "每 30 分钟", value: "30" },
+  { label: "每 60 分钟", value: "60" },
+  { label: "每 2 小时", value: "120" },
+  { label: "每 6 小时", value: "360" },
+] as const
+
 const STATUS_OPTIONS: Array<{ label: string; value: StatusFilter }> = [
   { label: "全部状态", value: "all" },
   ...SUBSCRIPTION_STATE_LABELS,
 ]
 
-/** The status filter, live check trigger, and "新建" button beside the page title. */
+/** The status filter, auto-check interval, live check trigger, and "新建" button. */
 export function SubscriptionToolbar({
   canCheck,
+  checkIntervalMinutes,
   checking,
   onCheck,
+  onCheckIntervalChange,
   onCreate,
   onStatusChange,
   progress,
   status,
 }: {
   canCheck: boolean
+  checkIntervalMinutes: number
   checking: boolean
   onCheck: () => void
+  onCheckIntervalChange: (minutes: number) => void
   onCreate: () => void
   onStatusChange: (next: StatusFilter) => void
   progress: CheckProgress | null
@@ -59,6 +74,34 @@ export function SubscriptionToolbar({
         <SelectContent>
           <SelectGroup>
             {STATUS_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      <Select
+        items={CHECK_INTERVAL_OPTIONS}
+        value={String(checkIntervalMinutes)}
+        onValueChange={(value) => {
+          const parsed = Number(value)
+          if (Number.isFinite(parsed) && parsed >= 0) onCheckIntervalChange(parsed)
+        }}
+      >
+        <SelectTrigger
+          aria-label="定时测活间隔"
+          className={cn(
+            "border-border px-2.5 text-[12.5px] max-md:h-11!",
+            "hidden md:flex md:w-[8.75rem]",
+          )}
+        >
+          <IconClock className="size-3.5 shrink-0 text-muted-foreground" />
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectGroup>
+            {CHECK_INTERVAL_OPTIONS.map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}
               </SelectItem>

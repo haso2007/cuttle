@@ -8,7 +8,7 @@ import {
   IconTransform,
 } from "@tabler/icons-react"
 import { getRouteApi, Link, useRouterState } from "@tanstack/react-router"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import type { ReactNode } from "react"
 import { cn } from "tailwind-variants"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -20,7 +20,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { DEFAULT_FRESH_ARTIFACT_MS } from "@/core/subscriptions"
 import type { SubscriptionDraft, SubscriptionSummary } from "@/core/subscriptions"
 import { useDeferredClose } from "@/shared/deferred-close"
 import { showSuccess } from "@/shared/notify"
@@ -45,7 +44,11 @@ import { SubscriptionMetrics } from "./subscription-metrics"
 import { LABEL } from "./subscription-row"
 import type { SubscriptionRowActions } from "./subscription-row"
 import { SubscriptionTable } from "./subscription-table"
-import { SubscriptionToolbar } from "./subscription-toolbar"
+import {
+  CHECK_INTERVAL_OPTIONS,
+  DEFAULT_CHECK_INTERVAL_MINUTES,
+  SubscriptionToolbar,
+} from "./subscription-toolbar"
 import type { StatusFilter } from "./subscription-toolbar"
 import { useSubscriptionActions } from "./use-subscription-actions"
 
@@ -63,6 +66,38 @@ function matchesStatus(subscription: SubscriptionSummary, status: StatusFilter) 
 async function copyToClipboard(value: string, message: string) {
   await navigator.clipboard.writeText(value)
   showSuccess(message)
+}
+
+const CHECK_INTERVAL_STORAGE_KEY = "cuttle.checkIntervalMinutes"
+const VALID_INTERVALS = new Set(CHECK_INTERVAL_OPTIONS.map((option) => Number(option.value)))
+const checkIntervalListeners = new Set<() => void>()
+
+function readStoredCheckInterval(): number {
+  if (typeof window === "undefined") return DEFAULT_CHECK_INTERVAL_MINUTES
+  try {
+    const raw = window.localStorage.getItem(CHECK_INTERVAL_STORAGE_KEY)
+    if (raw === null) return DEFAULT_CHECK_INTERVAL_MINUTES
+    const parsed = Number(raw)
+    return VALID_INTERVALS.has(parsed) ? parsed : DEFAULT_CHECK_INTERVAL_MINUTES
+  } catch {
+    return DEFAULT_CHECK_INTERVAL_MINUTES
+  }
+}
+
+function subscribeCheckInterval(listener: () => void) {
+  checkIntervalListeners.add(listener)
+  return () => {
+    checkIntervalListeners.delete(listener)
+  }
+}
+
+function writeStoredCheckInterval(minutes: number) {
+  try {
+    window.localStorage.setItem(CHECK_INTERVAL_STORAGE_KEY, String(minutes))
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+  for (const listener of checkIntervalListeners) listener()
 }
 
 const routeApi = getRouteApi("/subscriptions")
@@ -101,6 +136,11 @@ export function SubscriptionManager() {
   // Captured once rather than read from router state each pass: the effect below scrubs it out of
   // history straight away so a reload cannot resurrect it, and the editor still has to read it after.
   const [handoffDraft, setHandoffDraft] = useState(subscriptionDraft)
+  const checkIntervalMinutes = useSyncExternalStore(
+    subscribeCheckInterval,
+    readStoredCheckInterval,
+    () => DEFAULT_CHECK_INTERVAL_MINUTES,
+  )
   const save = useSaveSubscription()
   const { checking, progress, checkSubscriptions } = useRefreshSubscriptions()
 
@@ -122,14 +162,14 @@ export function SubscriptionManager() {
   }, [checkSubscriptions, loaded, subscriptions])
 
   useEffect(() => {
-    if (!loaded) return
+    if (!loaded || checkIntervalMinutes <= 0) return
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return
       const ids = subscriptionsRef.current.filter((item) => item.enabled).map((item) => item.id)
       if (ids.length > 0) void checkSubscriptions(ids)
-    }, DEFAULT_FRESH_ARTIFACT_MS * 5)
+    }, checkIntervalMinutes * 60_000)
     return () => window.clearInterval(timer)
-  }, [checkSubscriptions, loaded])
+  }, [checkIntervalMinutes, checkSubscriptions, loaded])
 
   const activeId = search.mode === "create" ? null : (search.id ?? null)
   const record = useSubscription(activeId)
@@ -268,6 +308,7 @@ export function SubscriptionManager() {
         <h1 className={TOOLBAR_TITLE}>全部订阅</h1>
         <SubscriptionToolbar
           canCheck={subscriptions.length > 0}
+          checkIntervalMinutes={checkIntervalMinutes}
           checking={checking}
           onCheck={() =>
             void checkSubscriptions(
@@ -275,6 +316,7 @@ export function SubscriptionManager() {
               { notify: true },
             )
           }
+          onCheckIntervalChange={writeStoredCheckInterval}
           progress={progress}
           status={status}
           onStatusChange={setStatus}
