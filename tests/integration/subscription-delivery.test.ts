@@ -514,4 +514,35 @@ describe("subscription delivery with D1 artifacts", () => {
     })
     expect(inlineChecker).not.toHaveBeenCalled()
   })
+
+  test("merges inline text and remote links for mixed subscriptions", async () => {
+    const { record, token } = await store.seed({
+      source: {
+        type: "mixed",
+        content: "socks5h://u1:p1@inline.example.com:1080#InlineNode",
+        urls: ["https://example.com/remote-sub"],
+      },
+      defaultTarget: "mihomo",
+    })
+    upstream("trojan://secret@remote.example.com:443#RemoteNode")
+
+    const outcome = await service.deliver(token)
+    if (outcome.kind !== "delivered") throw new Error("Mixed subscription delivery failed")
+    expect(outcome.delivery.content).toContain("inline.example.com")
+    expect(outcome.delivery.content).toContain("remote.example.com")
+    expect(outcome.delivery.artifact).toMatchObject({
+      nodeCount: 2,
+      totalNodeCount: 2,
+      failedNodeCount: 0,
+      responseHeaders: { "subscription-userinfo": "upload=7; download=11" },
+    })
+
+    const listed = await repository.list()
+    expect(listed.find((item) => item.id === record.id)).toMatchObject({
+      sourceType: "mixed",
+      nodeCount: 2,
+      totalNodeCount: 2,
+      failedNodeCount: 0,
+    })
+  })
 })

@@ -11,6 +11,7 @@ export interface EditorValues {
   expectedVersion?: number
   name: string
   processors: NodeProcessor[]
+  remoteUrlsValue: string
   sourceType: SubscriptionSource["type"]
   sourceValue: string
 }
@@ -19,16 +20,24 @@ export const EMPTY_EDITOR_VALUES: EditorValues = {
   name: "",
   sourceType: "remote",
   sourceValue: "",
+  remoteUrlsValue: "",
   defaultTarget: DEFAULT_TARGET,
   processors: [],
   enabled: true,
 }
 
 function sourceToValues(source: SubscriptionSource) {
-  return {
-    sourceType: source.type,
-    sourceValue: source.type === "raw" ? source.content : source.urls.join("\n"),
+  if (source.type === "raw") {
+    return { sourceType: source.type, sourceValue: source.content, remoteUrlsValue: "" }
   }
+  if (source.type === "mixed") {
+    return {
+      sourceType: source.type,
+      sourceValue: source.content,
+      remoteUrlsValue: source.urls.join("\n"),
+    }
+  }
+  return { sourceType: source.type, sourceValue: "", remoteUrlsValue: source.urls.join("\n") }
 }
 
 export function editorValuesFromRecord(subscription: SubscriptionRecord): EditorValues {
@@ -55,5 +64,12 @@ export function editorValuesFromHandoff(handoff: WorkbenchHandoff): EditorValues
 
 export function sourceFromValues(values: EditorValues): SubscriptionSource {
   if (values.sourceType === "raw") return { type: "raw", content: values.sourceValue }
-  return { type: "remote", urls: splitSourceUrls(values.sourceValue) }
+  if (values.sourceType === "mixed") {
+    return {
+      type: "mixed",
+      content: values.sourceValue,
+      urls: splitSourceUrls(values.remoteUrlsValue),
+    }
+  }
+  return { type: "remote", urls: splitSourceUrls(values.remoteUrlsValue) }
 }

@@ -7,42 +7,52 @@ import type { SubscriptionDraft, SubscriptionSource } from "./types"
 export const MAX_REMOTE_URLS = 32
 export const MAX_SUBSCRIPTION_NAME_LENGTH = 100
 
+function parseRawContent(input: Record<string, unknown>) {
+  const content = text(input.content, "source.content", MAX_SOURCE_SIZE, true)
+  if (new TextEncoder().encode(content).byteLength > MAX_SOURCE_SIZE) {
+    fail("source.content must not exceed 2 MiB.")
+  }
+  return content
+}
+
+function parseRemoteUrls(input: Record<string, unknown>) {
+  if (!Array.isArray(input.urls) || input.urls.length === 0) {
+    fail("source.urls must be a non-empty array.")
+  }
+  if (input.urls.length > MAX_REMOTE_URLS) {
+    fail(`source.urls may hold at most ${MAX_REMOTE_URLS} links.`)
+  }
+  return input.urls.map((entry, index) => {
+    const rawUrl = text(entry, `source.urls[${index}]`, 4096)
+    let url: URL
+    try {
+      url = new URL(rawUrl)
+    } catch {
+      return fail(`source.urls[${index}] is not a valid URL.`)
+    }
+    if (!["http:", "https:"].includes(url.protocol)) {
+      fail(`source.urls[${index}] may only use HTTP(S).`)
+    }
+    if (url.username || url.password) fail(`source.urls[${index}] must not carry user information.`)
+    return url.toString()
+  })
+}
+
 export function parseSubscriptionSource(value: unknown): SubscriptionSource {
   const input = asRecord(value) ?? fail("source must be an object.")
   if (input.type === "raw") {
     onlyKeys(input, ["type", "content"], "source")
-    const content = text(input.content, "source.content", MAX_SOURCE_SIZE, true)
-    if (new TextEncoder().encode(content).byteLength > MAX_SOURCE_SIZE) {
-      fail("source.content must not exceed 2 MiB.")
-    }
-    return { type: "raw", content }
+    return { type: "raw", content: parseRawContent(input) }
   }
   if (input.type === "remote") {
     onlyKeys(input, ["type", "urls"], "source")
-    if (!Array.isArray(input.urls) || input.urls.length === 0) {
-      fail("source.urls must be a non-empty array.")
-    }
-    if (input.urls.length > MAX_REMOTE_URLS) {
-      fail(`source.urls may hold at most ${MAX_REMOTE_URLS} links.`)
-    }
-    const urls = input.urls.map((entry, index) => {
-      const rawUrl = text(entry, `source.urls[${index}]`, 4096)
-      let url: URL
-      try {
-        url = new URL(rawUrl)
-      } catch {
-        return fail(`source.urls[${index}] is not a valid URL.`)
-      }
-      if (!["http:", "https:"].includes(url.protocol)) {
-        fail(`source.urls[${index}] may only use HTTP(S).`)
-      }
-      if (url.username || url.password)
-        fail(`source.urls[${index}] must not carry user information.`)
-      return url.toString()
-    })
-    return { type: "remote", urls }
+    return { type: "remote", urls: parseRemoteUrls(input) }
   }
-  return fail("source.type must be raw or remote.")
+  if (input.type === "mixed") {
+    onlyKeys(input, ["type", "content", "urls"], "source")
+    return { type: "mixed", content: parseRawContent(input), urls: parseRemoteUrls(input) }
+  }
+  return fail("source.type must be raw, remote, or mixed.")
 }
 
 function target(value: unknown): TargetId {

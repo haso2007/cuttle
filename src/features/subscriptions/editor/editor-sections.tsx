@@ -1,4 +1,4 @@
-import { IconAlertTriangle, IconCloudDownload, IconFileText } from "@tabler/icons-react"
+import { IconAlertTriangle, IconCloudDownload, IconFileText, IconStack2 } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { cn } from "tailwind-variants"
 import { FieldDescription, FieldGroup } from "@/components/ui/field"
@@ -10,12 +10,16 @@ import { isHttpUrl } from "./editor-validation"
  * a single switch, so it reads as one closing row rather than a section of its own.
  */
 export const SECTIONS = [
-  { id: "01", title: "基本信息", field: "name" },
-  { id: "02", title: "订阅来源", field: "sourceValue" },
-  { id: "03", title: "规则链", field: "processors" },
+  { id: "01", title: "基本信息", fields: ["name"] },
+  { id: "02", title: "订阅来源", fields: ["sourceValue", "remoteUrlsValue"] },
+  { id: "03", title: "规则链", fields: ["processors"] },
 ] as const
 
-export const SOURCE_TYPE_ICONS = { raw: IconFileText, remote: IconCloudDownload } as const
+export const SOURCE_TYPE_ICONS = {
+  raw: IconFileText,
+  remote: IconCloudDownload,
+  mixed: IconStack2,
+} as const
 
 type FieldMetaMap = Record<
   string,

@@ -261,4 +261,17 @@ describe("remote response resource ownership", () => {
     expect(outcome.kind).toBe("unavailable")
     expect(aborted).toBe(true)
   })
+
+  test("sends a subscription client User-Agent header on remote fetches", async () => {
+    let seenUserAgent: string | null = null
+    const outcome = await readSubscriptionSource(remote("https://a.example.com/sub.yaml"), {
+      allowedHosts: ["a.example.com"],
+      fetch: (_url, options) => {
+        seenUserAgent = new Headers(options?.headers).get("user-agent")
+        return Promise.resolve(ok())
+      },
+    })
+    expect(outcome.kind).toBe("ready")
+    expect(seenUserAgent).toBe("clash.meta")
+  })
 })

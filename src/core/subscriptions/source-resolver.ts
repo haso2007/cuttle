@@ -1,9 +1,10 @@
 import { ValidationError } from "@/core/errors"
 import { MAX_SOURCE_SIZE } from "@/core/nodes"
 import { MAX_REMOTE_URLS } from "./schema"
-import type { RemoteSubscriptionSource, SubscriptionSource } from "./types"
+import type { SubscriptionSource } from "./types"
 
 const MAX_REDIRECTS = 3
+const DEFAULT_REMOTE_USER_AGENT = "clash.meta"
 const MAX_CONCURRENT_FETCHES = 4
 
 export interface ResolveSourceOptions {
@@ -30,9 +31,14 @@ class SourceReadError extends Error {
 }
 
 class SourceBudget {
-  private used = 0
+  private used: number
 
-  constructor(private readonly multipleSources: boolean) {}
+  constructor(
+    private readonly multipleSources: boolean,
+    initialUsed = 0,
+  ) {
+    this.used = initialUsed
+  }
 
   ensureAvailable(length: number) {
     if (length > MAX_SOURCE_SIZE - this.used) this.exceeded()
@@ -238,7 +244,10 @@ async function fetchOne(
       // oxlint-disable-next-line no-await-in-loop -- Redirects must be validated sequentially.
       response = await fetcher(url, {
         redirect: "manual",
-        headers: { Accept: "text/plain, application/yaml, application/json" },
+        headers: {
+          "Accept": "text/plain, application/yaml, application/json",
+          "User-Agent": DEFAULT_REMOTE_USER_AGENT,
+        },
         signal: AbortSignal.any([batchSignal, AbortSignal.timeout(10_000)]),
       })
     } catch (error) {
@@ -296,13 +305,17 @@ async function fetchOne(
   }
 }
 
-async function fetchRemote(source: RemoteSubscriptionSource, options: ResolveSourceOptions) {
-  if (source.urls.length === 0)
-    throw new ValidationError("A remote subscription needs at least one link.")
-  if (source.urls.length > MAX_REMOTE_URLS) {
+async function fetchRemoteUrls(
+  urls: string[],
+  options: ResolveSourceOptions,
+  initialUsed = 0,
+  multipleSources = urls.length > 1,
+) {
+  if (urls.length === 0) throw new ValidationError("A remote subscription needs at least one link.")
+  if (urls.length > MAX_REMOTE_URLS) {
     throw new ValidationError(`A remote subscription must not exceed ${MAX_REMOTE_URLS} links.`)
   }
-  const budget = new SourceBudget(source.urls.length > 1)
+  const budget = new SourceBudget(multipleSources, initialUsed)
   const controller = new AbortController()
   const resolved: ResolvedSubscriptionSource[] = []
   let nextIndex = 0
@@ -313,10 +326,10 @@ async function fetchRemote(source: RemoteSubscriptionSource, options: ResolveSou
     while (!failed) {
       const index = nextIndex
       nextIndex += 1
-      if (index >= source.urls.length) return
+      if (index >= urls.length) return
       try {
         // oxlint-disable-next-line no-await-in-loop -- Each worker consumes its bounded queue in order.
-        resolved[index] = await fetchOne(source.urls[index], options, budget, controller.signal)
+        resolved[index] = await fetchOne(urls[index], options, budget, controller.signal)
       } catch (error) {
         if (!failed) {
           failed = true
@@ -328,7 +341,7 @@ async function fetchRemote(source: RemoteSubscriptionSource, options: ResolveSou
   }
 
   await Promise.all(
-    Array.from({ length: Math.min(MAX_CONCURRENT_FETCHES, source.urls.length) }, () => worker()),
+    Array.from({ length: Math.min(MAX_CONCURRENT_FETCHES, urls.length) }, () => worker()),
   )
   if (failed) throw firstError
   if (resolved.length === 1) return resolved[0]
@@ -346,7 +359,18 @@ export async function readSubscriptionSource(
     return { kind: "ready", source: { contents: [source.content], responseHeaders: {} } }
   }
   try {
-    return { kind: "ready", source: await fetchRemote(source, options) }
+    if (source.type === "mixed") {
+      const inlineBytes = new TextEncoder().encode(source.content).byteLength
+      const remote = await fetchRemoteUrls(source.urls, options, inlineBytes, true)
+      return {
+        kind: "ready",
+        source: {
+          contents: [source.content, ...remote.contents],
+          responseHeaders: remote.responseHeaders,
+        },
+      }
+    }
+    return { kind: "ready", source: await fetchRemoteUrls(source.urls, options) }
   } catch (error) {
     if (error instanceof SourceReadError) return { kind: "unavailable", error }
     throw error

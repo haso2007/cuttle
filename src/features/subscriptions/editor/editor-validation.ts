@@ -23,9 +23,14 @@ export function validateName(value: string) {
   }
 }
 
-export function validateSource(value: string, sourceType: SubscriptionSource["type"]) {
-  if (!value.trim()) return "订阅来源不能为空。"
-  if (sourceType !== "remote") return
+export function validateRawSource(value: string, sourceType: SubscriptionSource["type"]) {
+  if (sourceType === "remote") return
+  if (!value.trim()) return "文本节点内容不能为空。"
+}
+
+export function validateRemoteSource(value: string, sourceType: SubscriptionSource["type"]) {
+  if (sourceType === "raw") return
+  if (!value.trim()) return "远程订阅链接不能为空。"
   const urls = splitSourceUrls(value)
   if (urls.length === 0) return "请至少填写一个远程订阅链接。"
   if (urls.length > MAX_REMOTE_URLS) return `最多填写 ${MAX_REMOTE_URLS} 个链接。`

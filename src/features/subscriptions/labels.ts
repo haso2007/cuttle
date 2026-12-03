@@ -5,6 +5,9 @@ import { SOURCE_TYPE_LABELS } from "./source-types"
 export function describeSource(source: SubscriptionSource) {
   const label = SOURCE_TYPE_LABELS[source.type]
   if (source.type === "raw") return `${label} · ${source.content.length} 个字符`
+  if (source.type === "mixed") {
+    return `${label} · ${source.content.length} 个字符 + ${source.urls.length} 个链接`
+  }
   return source.urls.length === 1
     ? `${label} · ${source.urls[0]}`
     : `${label} · ${source.urls.length} 个链接`

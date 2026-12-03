@@ -6,7 +6,18 @@ export interface RemoteSubscriptionSource {
   urls: string[]
 }
 
-export type SubscriptionSource = { type: "raw"; content: string } | RemoteSubscriptionSource
+export interface MixedSubscriptionSource {
+  type: "mixed"
+  /** Inline node text combined with the remote links below. */
+  content: string
+  /** One or more remote links fetched and merged after the inline content. */
+  urls: string[]
+}
+
+export type SubscriptionSource =
+  | { type: "raw"; content: string }
+  | RemoteSubscriptionSource
+  | MixedSubscriptionSource
 
 export interface SubscriptionDraft {
   name: string

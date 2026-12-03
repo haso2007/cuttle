@@ -39,7 +39,7 @@ import {
   SectionHeader,
   SOURCE_TYPE_ICONS,
 } from "./editor-sections"
-import { validateName, validateSource } from "./editor-validation"
+import { validateName, validateRawSource, validateRemoteSource } from "./editor-validation"
 import { sourceFromValues } from "./editor-values"
 import type { EditorValues } from "./editor-values"
 
@@ -83,7 +83,9 @@ export function SubscriptionEditor({
       }
     >
       {([canSubmit, isSubmitting, id, fieldMeta]) => {
-        const broken = SECTIONS.filter((section) => invalidField(fieldMeta, section.field))
+        const broken = SECTIONS.filter((section) =>
+          section.fields.some((field) => invalidField(fieldMeta, field)),
+        )
         return (
           <>
             {broken.length > 0 ? (
@@ -126,9 +128,18 @@ export function SubscriptionEditor({
       >
         <form.Subscribe selector={(state) => [state.values, state.fieldMeta] as const}>
           {([current, fieldMeta]) => {
-            const broken = SECTIONS.filter((section) => invalidField(fieldMeta, section.field))
+            const broken = SECTIONS.filter((section) =>
+              section.fields.some((field) => invalidField(fieldMeta, field)),
+            )
             const isBroken = (id: string) => broken.some((section) => section.id === id)
-            const sourceError = fieldError(fieldMeta, "sourceValue")
+            const rawError = fieldError(fieldMeta, "sourceValue")
+            const remoteError = fieldError(fieldMeta, "remoteUrlsValue")
+            const sourceError =
+              current.sourceType === "raw"
+                ? rawError
+                : current.sourceType === "remote"
+                  ? remoteError
+                  : rawError || remoteError
 
             return (
               <div className="flex flex-col">
@@ -201,7 +212,7 @@ export function SubscriptionEditor({
                         <FieldTitle>来源类型</FieldTitle>
                         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                           <ButtonGroup>
-                            {(["raw", "remote"] as const).map((option) => {
+                            {(["raw", "remote", "mixed"] as const).map((option) => {
                               const Icon = SOURCE_TYPE_ICONS[option]
                               const active = field.state.value === option
                               return (
@@ -214,7 +225,8 @@ export function SubscriptionEditor({
                                   onClick={() => {
                                     if (active) return
                                     field.handleChange(option)
-                                    form.setFieldValue("sourceValue", "")
+                                    void form.validateField("sourceValue", "change")
+                                    void form.validateField("remoteUrlsValue", "change")
                                   }}
                                 >
                                   <Icon data-icon="inline-start" />
@@ -234,40 +246,67 @@ export function SubscriptionEditor({
                     )}
                   </form.Field>
 
-                  <form.Field
-                    name="sourceValue"
-                    validators={{
-                      onChange: ({ value }) => validateSource(value, current.sourceType),
-                    }}
-                  >
-                    {(field) => (
-                      <Field data-invalid={Boolean(sourceError)}>
-                        <Textarea
-                          id={field.name}
-                          name={field.name}
-                          // The visible label is gone, so the accessible name has to be carried here.
-                          aria-label={current.sourceType === "remote" ? "远程链接" : "订阅原文"}
-                          className={cn(
-                            "max-h-80 font-mono text-xs",
-                            current.sourceType === "remote" ? "min-h-24" : "min-h-44",
-                          )}
-                          placeholder={
-                            current.sourceType === "remote"
-                              ? "多个链接需要换行或者使用 | 分隔"
-                              : undefined
-                          }
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(event) => field.handleChange(event.target.value)}
-                          aria-invalid={Boolean(sourceError)}
-                          spellCheck={false}
-                        />
-                        {current.sourceType === "remote" ? (
+                  {current.sourceType === "raw" || current.sourceType === "mixed" ? (
+                    <form.Field
+                      name="sourceValue"
+                      validators={{
+                        onChange: ({ value }) => validateRawSource(value, current.sourceType),
+                      }}
+                    >
+                      {(field) => (
+                        <Field data-invalid={Boolean(rawError)}>
+                          {current.sourceType === "mixed" ? (
+                            <FieldLabel htmlFor={field.name}>文本节点</FieldLabel>
+                          ) : null}
+                          <Textarea
+                            id={field.name}
+                            name={field.name}
+                            aria-label="订阅原文"
+                            className={cn(
+                              "max-h-80 font-mono text-xs",
+                              current.sourceType === "mixed" ? "min-h-32" : "min-h-44",
+                            )}
+                            placeholder="每行一个节点链接，或粘贴 Clash / Base64 配置"
+                            value={field.state.value}
+                            onBlur={field.handleBlur}
+                            onChange={(event) => field.handleChange(event.target.value)}
+                            aria-invalid={Boolean(rawError)}
+                            spellCheck={false}
+                          />
+                        </Field>
+                      )}
+                    </form.Field>
+                  ) : null}
+
+                  {current.sourceType === "remote" || current.sourceType === "mixed" ? (
+                    <form.Field
+                      name="remoteUrlsValue"
+                      validators={{
+                        onChange: ({ value }) => validateRemoteSource(value, current.sourceType),
+                      }}
+                    >
+                      {(field) => (
+                        <Field data-invalid={Boolean(remoteError)}>
+                          {current.sourceType === "mixed" ? (
+                            <FieldLabel htmlFor={field.name}>远程订阅链接</FieldLabel>
+                          ) : null}
+                          <Textarea
+                            id={field.name}
+                            name={field.name}
+                            aria-label="远程链接"
+                            className="max-h-80 min-h-24 font-mono text-xs"
+                            placeholder="多个链接需要换行或者使用 | 分隔"
+                            value={field.state.value}
+                            onBlur={field.handleBlur}
+                            onChange={(event) => field.handleChange(event.target.value)}
+                            aria-invalid={Boolean(remoteError)}
+                            spellCheck={false}
+                          />
                           <RemoteUrlCount value={field.state.value} />
-                        ) : null}
-                      </Field>
-                    )}
-                  </form.Field>
+                        </Field>
+                      )}
+                    </form.Field>
+                  ) : null}
                 </SectionBody>
 
                 <SectionHeader id="03" title="规则链" invalid={isBroken("03")} />

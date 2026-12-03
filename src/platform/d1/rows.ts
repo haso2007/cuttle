@@ -14,7 +14,7 @@ export interface SubscriptionRow {
   token_hash: string
   token_hint: string
   name: string
-  source_type: "raw" | "remote"
+  source_type: "raw" | "remote" | "mixed"
   default_target: string
   processors_json: string | null
   enabled: number
